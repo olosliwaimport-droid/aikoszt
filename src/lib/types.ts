@@ -24,4 +24,5 @@ export interface Estimate {
   totalValue: number;
   createdAt: string; // Using string for mock data, can be Firestore Timestamp
   lineItems: LineItem[];
+  userId?: string;
 }

@@ -38,12 +38,13 @@ export async function createEstimateFromImport(formData: FormData) {
 
     // This is a mock implementation. You'd replace this with your actual Firestore logic.
     // Note: Since we can't use a real Firebase backend here, we'll simulate the creation.
-    const newEstimate = {
+    const newEstimate: Estimate = {
+      id: `mock-${Date.now()}`,
       name: estimateName,
       status: 'Draft',
       totalValue,
       createdAt: new Date().toISOString(),
-      lineItems: lineItems.map((item, index) => ({ ...item, id: `${Date.now()}-${index}` })),
+      lineItems: lineItems.map((item, index) => ({ ...item, id: `${Date.now()}-${index}`, imageUrls: [] })),
       userId,
     };
     
@@ -54,10 +55,9 @@ export async function createEstimateFromImport(formData: FormData) {
     // });
     // const newId = docRef.id;
 
-    const newId = `mock-${Date.now()}`; // Mock ID
 
     revalidatePath('/dashboard');
-    return { success: true, estimateId: newId, estimate: newEstimate };
+    return { success: true, estimateId: newEstimate.id, estimate: newEstimate };
   } catch (error) {
     console.error('Error during estimate import:', error);
     return { success: false, error: 'Failed to import and process the estimate.' };
