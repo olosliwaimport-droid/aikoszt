@@ -79,7 +79,7 @@ export function ImportDialog({ children, onNewEstimate }: { children: React.Reac
       <DialogTrigger asChild>{children}</DialogTrigger>
       <DialogContent className="sm:max-w-[425px]">
         <DialogHeader>
-          <DialogTitle>Intelligent Estimate Import</DialogTitle>
+          <DialogTitle>Import Estimate from PDF</DialogTitle>
           <DialogDescription>
             Upload a PDF, Excel, or ATH file. Our AI will extract the line items for you.
           </DialogDescription>

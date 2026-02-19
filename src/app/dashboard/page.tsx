@@ -25,7 +25,7 @@ export default function DashboardPage() {
           <ImportDialog onNewEstimate={handleNewEstimate}>
             <Button>
               <UploadCloud className="mr-2" />
-              Intelligent Import
+              Import PDF
             </Button>
           </ImportDialog>
         </div>
