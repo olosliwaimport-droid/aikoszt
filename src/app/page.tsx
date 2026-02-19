@@ -62,18 +62,7 @@ export default function LoginPage() {
   
   async function handleGoogleLogin() {
     setIsGoogleLoading(true);
-    try {
-      await loginWithGoogle();
-      router.push('/dashboard');
-    } catch (error: any) {
-      toast({
-        variant: 'destructive',
-        title: 'Login Failed',
-        description: error.message || 'An unexpected error occurred.',
-      });
-    } finally {
-      setIsGoogleLoading(false);
-    }
+    await loginWithGoogle();
   }
 
   return (

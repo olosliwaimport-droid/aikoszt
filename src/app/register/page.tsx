@@ -67,22 +67,7 @@ export default function RegisterPage() {
 
   async function handleGoogleLogin() {
     setIsGoogleLoading(true);
-    try {
-      await loginWithGoogle();
-      toast({
-        title: 'Account Created',
-        description: "You've been successfully signed up. Redirecting to dashboard...",
-      });
-      router.push('/dashboard');
-    } catch (error: any) {
-      toast({
-        variant: 'destructive',
-        title: 'Registration Failed',
-        description: error.message || 'An unexpected error occurred.',
-      });
-    } finally {
-      setIsGoogleLoading(false);
-    }
+    await loginWithGoogle();
   }
 
   return (
