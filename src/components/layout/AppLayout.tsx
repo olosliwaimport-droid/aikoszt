@@ -1,28 +1,42 @@
 'use client';
 
-import React, { useState } from 'react';
-import { SidebarProvider, Sidebar, SidebarHeader, SidebarContent, SidebarFooter, SidebarTrigger, SidebarInset } from '@/components/ui/sidebar';
+import { useAuth } from '@/hooks/use-auth';
 import AppSidebar from './AppSidebar';
-import { UserNav } from './UserNav';
+import { useEffect } from 'react';
+import { SidebarProvider } from '@/components/ui/sidebar'; // Corrected the import path
 
-const AppLayout = ({ children, title }: { children: React.ReactNode; title: string }) => {
-  
+interface AppLayoutProps {
+  children: React.ReactNode;
+  title: string;
+}
+
+const AppLayout: React.FC<AppLayoutProps> = ({ children, title }) => {
+  const { userProfile } = useAuth();
+
+  // Dynamic Theming Effect
+  useEffect(() => {
+    const root = document.documentElement;
+    if (userProfile?.branding?.primaryColor) {
+      root.style.setProperty('--brand-primary', userProfile.branding.primaryColor);
+    } else {
+      root.style.removeProperty('--brand-primary');
+    }
+    if (userProfile?.branding?.secondaryColor) {
+      root.style.setProperty('--brand-secondary', userProfile.branding.secondaryColor);
+    } else {
+       root.style.removeProperty('--brand-secondary');
+    }
+  }, [userProfile]);
+
   return (
     <SidebarProvider>
-      <div className="min-h-screen">
-        <Sidebar>
-          <AppSidebar />
-        </Sidebar>
-        <SidebarInset className="flex flex-col">
-          <header className="sticky top-0 z-10 flex h-14 items-center justify-between gap-4 border-b bg-background/80 px-4 backdrop-blur-sm sm:px-6">
-            <div className="flex items-center gap-2">
-              <SidebarTrigger className="md:hidden" />
-              <h1 className="text-xl font-semibold tracking-tight font-headline">{title}</h1>
-            </div>
-            <UserNav />
-          </header>
-          <main className="flex-1 p-4 sm:p-6">{children}</main>
-        </SidebarInset>
+      <div className="flex min-h-screen font-inter bg-slate-900/50">
+        <AppSidebar />
+        <main className="flex-1 p-4 sm:p-6 lg:p-8">
+          <div className="max-w-7xl mx-auto">
+            {children}
+          </div>
+        </main>
       </div>
     </SidebarProvider>
   );

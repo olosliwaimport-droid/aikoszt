@@ -1,9 +1,8 @@
 import type { Metadata } from 'next';
 import './globals.css';
-import { Toaster } from '@/components/ui/toaster';
+import { Toaster } from 'sonner'; // Changed to use sonner
 import { cn } from '@/lib/utils';
-import { FirebaseClientProvider } from '@/firebase';
-import AuthGate from '@/components/layout/AuthGate';
+import { AuthProvider } from '@/hooks/use-auth'; // Use the correct AuthProvider
 
 export const metadata: Metadata = {
   title: 'SmartEstimate',
@@ -26,12 +25,10 @@ export default function RootLayout({
         />
       </head>
       <body className={cn('font-body antialiased')}>
-        <FirebaseClientProvider>
-          <AuthGate>
-            {children}
-          </AuthGate>
-          <Toaster />
-        </FirebaseClientProvider>
+        <AuthProvider>
+          {children}
+          <Toaster richColors position="top-right" />
+        </AuthProvider>
       </body>
     </html>
   );

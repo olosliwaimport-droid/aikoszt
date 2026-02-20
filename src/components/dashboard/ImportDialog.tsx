@@ -1,227 +1,126 @@
 'use client';
-import { useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import * as z from 'zod';
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-  DialogTrigger,
-} from '@/components/ui/dialog';
+
+import { useState, useRef, ReactNode } from 'react';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, DialogTrigger } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
-import { useToast } from '@/hooks/use-toast';
-import { Loader2, UploadCloud } from 'lucide-react';
-import { estimateIntelligentImport, EstimateIntelligentImportOutput } from '@/ai/flows/estimate-intelligent-import';
-import { useFirestore, useUser } from '@/firebase';
-import { collection, serverTimestamp, writeBatch, doc, addDoc, updateDoc } from 'firebase/firestore';
-import * as XLSX from 'xlsx';
+import { UploadCloud, File, Loader2 } from 'lucide-react';
+import { useAuth } from '@/hooks/use-auth';
+import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
+import { firestore } from '@/firebase'; // Corrected path
+import type { Estimate, EstimateItem } from '@/lib/types';
 
-const formSchema = z.object({
-  estimateName: z.string().min(3, { message: 'Estimate name must be at least 3 characters.' }),
-  file: z.any().refine((files) => files?.length === 1, 'File is required.'),
-});
+interface ImportDialogProps {
+  children: ReactNode;
+  onNewEstimate: (estimate: Estimate) => void;
+}
 
-// Helper function to read file as ArrayBuffer
-const readFileAsArrayBuffer = (file: File): Promise<ArrayBuffer> => {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as ArrayBuffer);
-    reader.onerror = reject;
-    reader.readAsArrayBuffer(file);
-  });
-};
+export function ImportDialog({ children, onNewEstimate }: ImportDialogProps) {
+  const { user } = useAuth();
+  const [isOpen, setIsOpen] = useState(false);
+  const [file, setFile] = useState<File | null>(null);
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
-const parseExcelData = (data: ArrayBuffer): EstimateIntelligentImportOutput => {
-  const workbook = XLSX.read(data, { type: 'array' });
-  const sheetName = workbook.SheetNames[0];
-  const worksheet = workbook.Sheets[sheetName];
-  const json: any[] = XLSX.utils.sheet_to_json(worksheet);
-
-  // Normalize keys to lowercase and map to our schema
-  return json.map(row => {
-    const normalizedRow: { [key: string]: any } = {};
-    for (const key in row) {
-      normalizedRow[key.toLowerCase()] = row[key];
+  const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const selectedFile = event.target.files?.[0];
+    if (selectedFile) {
+      setFile(selectedFile);
+      setError(null);
     }
-    
-    const quantity = parseFloat(normalizedRow['quantity']);
-    const unitPrice = parseFloat(normalizedRow['unitprice'] || normalizedRow['unit price']);
+  };
 
-    return {
-      lp: String(normalizedRow['lp'] || normalizedRow['no.'] || ''),
-      basis: String(normalizedRow['basis'] || ''),
-      description: String(normalizedRow['description'] || ''),
-      unit: String(normalizedRow['unit'] || ''),
-      quantity: isNaN(quantity) ? 0 : quantity,
-      unitPrice: isNaN(unitPrice) ? 0 : unitPrice,
-      value: (quantity && unitPrice) ? parseFloat((quantity * unitPrice).toFixed(2)) : parseFloat(normalizedRow['value'] || normalizedRow['total'] || 0),
-    };
-  });
-};
+  const handleUploadClick = () => {
+    fileInputRef.current?.click();
+  };
 
-export function ImportDialog({ children }: { children: React.ReactNode }) {
-  const [open, setOpen] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
-  const router = useRouter();
-  const { toast } = useToast();
-  const firestore = useFirestore();
-  const { user } = useUser();
+  const handleProcessEstimate = async () => {
+    if (!file || !user) return;
 
-  const form = useForm<z.infer<typeof formSchema>>({
-    resolver: zodResolver(formSchema),
-    defaultValues: {
-      estimateName: '',
-    },
-  });
+    setIsProcessing(true);
+    setError(null);
 
-  const fileRef = form.register('file');
-
-  async function onSubmit(values: z.infer<typeof formSchema>) {
-    if (!user) {
-      toast({
-        variant: 'destructive',
-        title: 'Authentication Error',
-        description: 'You must be logged in to create an estimate.',
-      });
-      return;
-    }
-    
-    setIsLoading(true);
+    const formData = new FormData();
+    formData.append('file', file);
 
     try {
-      const file: File = values.file[0];
-      let lineItemsFromAi: EstimateIntelligentImportOutput = [];
+      const response = await fetch('/api/process-estimate', {
+        method: 'POST',
+        body: formData,
+      });
 
-      if (file.type.includes('spreadsheetml') || file.type.includes('ms-excel')) {
-        const arrayBuffer = await readFileAsArrayBuffer(file);
-        lineItemsFromAi = parseExcelData(arrayBuffer);
-      } else {
-        // Assume PDF or other text-based for AI processing
-        const arrayBuffer = await file.arrayBuffer();
-        const base64 = Buffer.from(arrayBuffer).toString('base64');
-        const dataUri = `data:${file.type};base64,${base64}`;
-        lineItemsFromAi = await estimateIntelligentImport({
-          documentDataUri: dataUri,
-          documentContentType: file.type,
-        });
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(errorData.error || 'Nie udało się przetworzyć pliku.');
       }
 
-      const totalValue = lineItemsFromAi.reduce((acc, item) => acc + (item.value || 0), 0);
+      const result = await response.json();
+      const items: EstimateItem[] = result.data;
 
-      const newEstimateData = {
-        name: values.estimateName,
-        status: 'Draft' as const,
-        totalValue,
+      // Save the new estimate to Firestore
+      const newEstimateDoc = await addDoc(collection(firestore, 'users', user.uid, 'estimates'), {
+        fileName: file.name,
         createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-        userId: user.uid,
-      };
-
-      const estimatesCollection = collection(firestore, 'users', user.uid, 'estimates');
-      const newEstimateRef = await addDoc(estimatesCollection, newEstimateData);
-      
-      await updateDoc(newEstimateRef, { id: newEstimateRef.id });
-
-      if(lineItemsFromAi.length > 0) {
-        const batch = writeBatch(firestore);
-        const lineItemsCollection = collection(newEstimateRef, 'lineItems');
-        lineItemsFromAi.forEach((item) => {
-            const lineItemRef = doc(lineItemsCollection); // Auto-generate ID
-            batch.set(lineItemRef, { 
-                ...item, 
-                id: lineItemRef.id,
-                estimateId: newEstimateRef.id,
-                userId: user.uid,
-                createdAt: serverTimestamp(),
-                updatedAt: serverTimestamp(),
-            });
-        });
-        await batch.commit();
-      }
-
-      toast({
-        title: 'Import Successful',
-        description: 'Your estimate has been processed and created.',
+        items: items,
       });
       
-      router.push(`/estimates/${newEstimateRef.id}`);
-      setOpen(false);
-      form.reset();
+      onNewEstimate({ id: newEstimateDoc.id, fileName: file.name, items, createdAt: new Date() });
+      
+      // Reset and close
+      setFile(null);
+      setIsOpen(false);
 
-    } catch (error: any) {
-      toast({
-        variant: 'destructive',
-        title: 'Import Failed',
-        description: error.message || 'An unknown error occurred during import.',
-      });
+    } catch (err: any) {
+      setError(err.message || 'Wystąpił nieoczekiwany błąd.');
     } finally {
-      setIsLoading(false);
+      setIsProcessing(false);
     }
-  }
+  };
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>{children}</DialogTrigger>
-      <DialogContent className="sm:max-w-[425px]">
-        <DialogHeader>
-          <DialogTitle>Import Estimate</DialogTitle>
-          <DialogDescription>
-            Upload a PDF or Excel file. Our AI will extract the line items for you.
-          </DialogDescription>
-        </DialogHeader>
-        <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4 py-4">
-            <FormField
-              control={form.control}
-              name="estimateName"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>New Estimate Name</FormLabel>
-                  <FormControl>
-                    <Input placeholder="e.g., 'Johnson Residence Remodel'" {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="file"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Estimate File</FormLabel>
-                  <FormControl>
-                    <Input type="file" {...fileRef} accept=".pdf,.xlsx,.xls,.ath" />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <DialogFooter>
-              <Button type="submit" disabled={isLoading}>
-                {isLoading ? (
-                  <>
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    Processing...
-                  </>
+    <Dialog open={isOpen} onOpenChange={setIsOpen}>
+        <DialogTrigger asChild>{children}</DialogTrigger>
+        <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+                <DialogTitle>Importuj kosztorys</DialogTitle>
+                <DialogDescription>
+                    Wybierz plik PDF z kosztorysem, aby automatycznie wyodrębnić z niego dane.
+                </DialogDescription>
+            </DialogHeader>
+            <div className="flex flex-col items-center justify-center space-y-4 p-4">
+                <input 
+                    type="file" 
+                    ref={fileInputRef} 
+                    onChange={handleFileChange} 
+                    className="hidden"
+                    accept=".pdf"
+                />
+                {file ? (
+                    <div className="flex items-center space-x-2 text-sm">
+                        <File className="h-5 w-5" />
+                        <span>{file.name}</span>
+                    </div>
                 ) : (
-                  <>
-                    <UploadCloud className="mr-2 h-4 w-4" />
-                    Import and Create
-                  </>
+                    <Button variant="outline" onClick={handleUploadClick}>
+                        <UploadCloud className="mr-2" />
+                        Wybierz plik
+                    </Button>
                 )}
-              </Button>
+            </div>
+            {error && (
+                <p className="text-sm text-red-500 text-center">{error}</p>
+            )}
+            <DialogFooter>
+                <Button variant="secondary" onClick={() => setIsOpen(false)} disabled={isProcessing}>Anuluj</Button>
+                <Button onClick={handleProcessEstimate} disabled={!file || isProcessing}>
+                    {isProcessing ? (
+                        <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Przetwarzanie...</>
+                    ) : (
+                        'Rozpocznij import'
+                    )}
+                </Button>
             </DialogFooter>
-          </form>
-        </Form>
-      </DialogContent>
+        </DialogContent>
     </Dialog>
   );
 }

@@ -1,110 +1,137 @@
 'use client';
 
-import { useMemo } from 'react';
-import { notFound } from 'next/navigation';
-import { useDoc, useCollection, useUser, useFirestore, useMemoFirebase } from '@/firebase';
-import { doc, collection, updateDoc, writeBatch, serverTimestamp, deleteDoc } from 'firebase/firestore';
+import { useState, useEffect } from 'react';
+import { notFound, useRouter } from 'next/navigation';
+import { doc, onSnapshot, updateDoc, deleteDoc, serverTimestamp } from 'firebase/firestore';
+import { useAuth } from '@/hooks/use-auth';
+import { firestore } from '@/firebase';
 import AppLayout from '@/components/layout/AppLayout';
 import EstimateTable from '@/components/estimate/EstimateTable';
-import Toolbar from '@/components/estimate/Toolbar';
-import { Estimate, LineItem, UserProfile } from '@/lib/types';
-import { useToast } from '@/hooks/use-toast';
+import { Estimate, EstimateItem } from '@/lib/types';
+import { toast } from 'sonner';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Button } from '@/components/ui/button';
+import { PlusIcon, TrashIcon } from 'lucide-react';
+import { v4 as uuidv4 } from 'uuid';
 
 export default function EstimateEditorPage({ params }: { params: { id: string } }) {
-  const { toast } = useToast();
-  const { user } = useUser();
-  const firestore = useFirestore();
+  const router = useRouter();
+  const { user } = useAuth();
+  const [estimate, setEstimate] = useState<Estimate | null>(null);
+  const [loading, setLoading] = useState(true);
 
-  const estimateRef = useMemoFirebase(() => {
-    if (!user) return null;
-    return doc(firestore, 'users', user.uid, 'estimates', params.id);
-  }, [user, firestore, params.id]);
+  useEffect(() => {
+    if (!user) return;
 
-  const lineItemsQuery = useMemoFirebase(() => {
-    if (!estimateRef) return null;
-    return collection(estimateRef, 'lineItems');
-  }, [estimateRef]);
-
-  const profileRef = useMemoFirebase(() => {
-    if (!user) return null;
-    return doc(firestore, 'users', user.uid);
-  }, [user, firestore]);
-
-  const { data: estimate, isLoading: isEstimateLoading } = useDoc<Estimate>(estimateRef);
-  const { data: lineItems, isLoading: areLineItemsLoading } = useCollection<LineItem>(lineItemsQuery);
-  const { data: userProfile, isLoading: isProfileLoading } = useDoc<UserProfile>(profileRef);
-
-  const handleSave = async (updatedLineItems: LineItem[], deletedLineItemIds: Set<string>) => {
-    if (!estimate || !user || !lineItems) return;
-
-    const newTotalValue = updatedLineItems.reduce((acc, item) => acc + (item.value || 0), 0);
+    const estimateRef = doc(firestore, 'users', user.uid, 'estimates', params.id);
     
+    const unsubscribe = onSnapshot(estimateRef, (snapshot) => {
+      if (snapshot.exists()) {
+        setEstimate({ id: snapshot.id, ...snapshot.data() } as Estimate);
+      } else {
+        toast.error("Estimate not found.");
+        notFound();
+      }
+      setLoading(false);
+    }, (error) => {
+      toast.error("Failed to fetch estimate.");
+      console.error(error);
+      setLoading(false);
+    });
+
+    return () => unsubscribe();
+  }, [user, params.id]);
+
+  const handleUpdateItem = async (updatedItem: EstimateItem) => {
+    if (!estimate || !user) return;
+    const updatedItems = estimate.items.map(item => item.id === updatedItem.id ? updatedItem : item);
+    const estimateRef = doc(firestore, 'users', user.uid, 'estimates', params.id);
     try {
-      const batch = writeBatch(firestore);
-
-      const estRef = doc(firestore, 'users', user.uid, 'estimates', estimate.id);
-      batch.update(estRef, { 
-        totalValue: newTotalValue,
-        updatedAt: serverTimestamp()
-      });
-
-      updatedLineItems.forEach(item => {
-        // For new items, `item.id` will be something like `new-TIMESTAMP`
-        const itemRef = item.id.startsWith('new-')
-          ? doc(lineItemsQuery) // Create a new doc with a generated ID
-          : doc(lineItemsQuery, item.id);
-        
-        batch.set(itemRef, { 
-          ...item,
-          id: itemRef.id, // Ensure the ID in the doc matches the ref ID
-          userId: user.uid,
-          estimateId: estimate.id,
-          updatedAt: serverTimestamp(),
-          createdAt: item.createdAt || serverTimestamp(),
-        }, { merge: true });
-      });
-
-      deletedLineItemIds.forEach(id => {
-        if (!id.startsWith('new-')) { // Don't try to delete items that were never saved
-          const itemRef = doc(lineItemsQuery, id);
-          batch.delete(itemRef);
-        }
-      });
-
-      await batch.commit();
-
-      toast({ title: 'Success', description: 'Estimate saved successfully.' });
-    } catch (error: any) {
-      console.error("Error saving estimate: ", error);
-      toast({ variant: 'destructive', title: 'Error', description: 'Failed to save estimate.' });
+      await updateDoc(estimateRef, { items: updatedItems });
+      toast.success("Item updated!");
+    } catch (error) {
+      toast.error("Failed to update item.");
     }
   };
-  
-  const isLoading = (isEstimateLoading || areLineItemsLoading || isProfileLoading) && (!estimate || !lineItems || !userProfile);
 
-  if (isLoading) {
+  const handleAddItem = async () => {
+    if (!estimate || !user) return;
+    const newItem: EstimateItem = {
+      id: uuidv4(),
+      pos: estimate.items.length + 1,
+      description: "New Item",
+      quantity: 1,
+      unit: "szt.",
+      price: 0,
+      total: 0,
+    };
+    const updatedItems = [...estimate.items, newItem];
+    const estimateRef = doc(firestore, 'users', user.uid, 'estimates', params.id);
+    try {
+      await updateDoc(estimateRef, { items: updatedItems });
+      toast.success("Item added!");
+    } catch (error) {
+      toast.error("Failed to add item.");
+    }
+  };
+
+  const handleDeleteItem = async (itemId: string) => {
+    if (!estimate || !user) return;
+    const updatedItems = estimate.items.filter(item => item.id !== itemId);
+    const estimateRef = doc(firestore, 'users', user.uid, 'estimates', params.id);
+    try {
+      await updateDoc(estimateRef, { items: updatedItems });
+      toast.warning("Item removed!");
+    } catch (error) {
+      toast.error("Failed to remove item.");
+    }
+  };
+
+  const handleDeleteEstimate = async () => {
+    if (!user) return;
+    if (!confirm("Are you sure you want to delete this entire estimate?")) return;
+    
+    const estimateRef = doc(firestore, 'users', user.uid, 'estimates', params.id);
+    try {
+      await deleteDoc(estimateRef);
+      toast.success("Estimate deleted.");
+      router.push('/dashboard');
+    } catch (error) {
+      toast.error("Failed to delete estimate.");
+    }
+  };
+
+  if (loading) {
     return (
       <AppLayout title="Loading...">
         <div className="space-y-4">
           <Skeleton className="h-10 w-1/4" />
-          <Skeleton className="h-96 w-full" />
+          <Skeleton className="h-64 w-full" />
         </div>
       </AppLayout>
     );
   }
 
   if (!estimate) {
-    notFound();
+    return notFound();
   }
 
   return (
-    <AppLayout title={estimate.name}>
-      <div className="flex flex-col h-full space-y-4">
-        <Toolbar estimate={estimate} lineItems={lineItems || []} userProfile={userProfile} />
-        <div className="flex-1 rounded-lg border bg-card text-card-foreground shadow-sm overflow-hidden">
-          <EstimateTable initialLineItems={lineItems || []} onSave={handleSave} estimateId={estimate.id}/>
+    <AppLayout title={`Edit: ${estimate.fileName}`}>
+      <div className="space-y-6">
+        <div className="flex justify-end gap-2">
+            <Button onClick={handleAddItem} variant="outline">
+                <PlusIcon className="h-4 w-4 mr-2"/> Add Item
+            </Button>
+            <Button onClick={handleDeleteEstimate} variant="destructive">
+                <TrashIcon className="h-4 w-4 mr-2"/> Delete Estimate
+            </Button>
         </div>
+        <EstimateTable 
+            estimate={estimate} 
+            onUpdateItem={handleUpdateItem}
+            onDeleteItem={handleDeleteItem}
+        />
       </div>
     </AppLayout>
   );
