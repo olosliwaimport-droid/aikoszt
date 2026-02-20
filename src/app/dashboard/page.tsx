@@ -7,11 +7,9 @@ import { ImportDialog } from '@/components/dashboard/ImportDialog';
 import { Button } from '@/components/ui/button';
 import { UploadCloud } from 'lucide-react';
 import { Estimate } from '@/lib/types';
-import { DUMMY_ESTIMATES } from '@/lib/dummy-data';
 
 export default function DashboardPage() {
-  const [estimates, setEstimates] = useState<Estimate[]>(DUMMY_ESTIMATES);
-  const [isImporting, setIsImporting] = useState(false);
+  const [estimates, setEstimates] = useState<Estimate[]>([]);
 
   const handleNewEstimate = (newEstimate: Estimate) => {
     setEstimates(prev => [newEstimate, ...prev]);

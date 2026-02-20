@@ -4,15 +4,8 @@ import React, { useState } from 'react';
 import { SidebarProvider, Sidebar, SidebarHeader, SidebarContent, SidebarFooter, SidebarTrigger, SidebarInset } from '@/components/ui/sidebar';
 import AppSidebar from './AppSidebar';
 import { UserNav } from './UserNav';
-import { useAuth } from '@/hooks/use-auth';
 
 const AppLayout = ({ children, title }: { children: React.ReactNode; title: string }) => {
-  const { user } = useAuth();
-
-  if (!user) {
-    // This should be handled by the AuthProvider, but as a fallback
-    return null;
-  }
   
   return (
     <SidebarProvider>

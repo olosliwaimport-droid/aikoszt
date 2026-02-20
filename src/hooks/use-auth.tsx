@@ -19,16 +19,22 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+const GOOGLE_LOGIN_IN_PROGRESS = 'google-login-in-progress';
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const [isMounted, setIsMounted] = useState(false);
   const router = useRouter();
   const pathname = usePathname();
 
   useEffect(() => {
+    setIsMounted(true);
+
     const unsubscribe = onAuthStateChanged(auth, (firebaseUser: FirebaseUser | null) => {
       setUser(firebaseUser as User);
       setLoading(false);
+      sessionStorage.removeItem(GOOGLE_LOGIN_IN_PROGRESS);
     });
 
     getRedirectResult(auth)
@@ -38,24 +44,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (info?.isNewUser) {
             toast({
               title: 'Account Created',
-              description: "You've been successfully signed up. Redirecting to dashboard...",
+              description: "You've been successfully signed up.",
             });
           }
         }
       })
       .catch((error) => {
-        toast({
-          variant: 'destructive',
-          title: 'Login Failed',
-          description: error.message || 'An unexpected error occurred.',
-        });
+        sessionStorage.removeItem(GOOGLE_LOGIN_IN_PROGRESS);
+        if (error.code !== 'auth/cancelled-popup-request') {
+          toast({
+            variant: 'destructive',
+            title: 'Login Failed',
+            description: error.message || 'An unexpected error occurred.',
+          });
+        }
       });
 
     return () => unsubscribe();
   }, []);
 
   useEffect(() => {
-    if (loading) return;
+    if (!isMounted) return;
+
+    if (sessionStorage.getItem(GOOGLE_LOGIN_IN_PROGRESS)) {
+      return;
+    }
+
+    if (loading) {
+      return;
+    }
 
     const isAuthPage = pathname === '/' || pathname === '/register';
     
@@ -64,8 +81,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } else if (user && isAuthPage) {
       router.push('/dashboard');
     }
-  }, [user, loading, pathname, router]);
 
+  }, [user, loading, pathname, router, isMounted]);
 
   const login = (email: string, pass: string) => {
     return signInWithEmailAndPassword(auth, email, pass);
@@ -76,6 +93,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
   
   const loginWithGoogle = async () => {
+    sessionStorage.setItem(GOOGLE_LOGIN_IN_PROGRESS, 'true');
     const provider = new GoogleAuthProvider();
     await signInWithRedirect(auth, provider);
   };
@@ -87,7 +105,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const value = { user, loading, login, signup, logout, loginWithGoogle };
 
-  if (loading) {
+  if (!isMounted || (loading && !sessionStorage.getItem(GOOGLE_LOGIN_IN_PROGRESS))) {
      return (
         <div className="flex h-screen w-full items-center justify-center bg-background">
           <Loader2 className="h-12 w-12 animate-spin text-primary" />
