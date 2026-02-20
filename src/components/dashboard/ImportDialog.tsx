@@ -19,13 +19,52 @@ import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '
 import { useToast } from '@/hooks/use-toast';
 import { Loader2, UploadCloud } from 'lucide-react';
 import { estimateIntelligentImport, EstimateIntelligentImportOutput } from '@/ai/flows/estimate-intelligent-import';
-import { useFirestore, useUser, addDocumentNonBlocking, updateDocumentNonBlocking } from '@/firebase';
-import { collection, serverTimestamp, writeBatch, doc } from 'firebase/firestore';
+import { useFirestore, useUser } from '@/firebase';
+import { collection, serverTimestamp, writeBatch, doc, addDoc, updateDoc } from 'firebase/firestore';
+import * as XLSX from 'xlsx';
 
 const formSchema = z.object({
   estimateName: z.string().min(3, { message: 'Estimate name must be at least 3 characters.' }),
-  file: z.any().refine((file) => file instanceof File, 'File is required.'),
+  file: z.any().refine((files) => files?.length === 1, 'File is required.'),
 });
+
+// Helper function to read file as ArrayBuffer
+const readFileAsArrayBuffer = (file: File): Promise<ArrayBuffer> => {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as ArrayBuffer);
+    reader.onerror = reject;
+    reader.readAsArrayBuffer(file);
+  });
+};
+
+const parseExcelData = (data: ArrayBuffer): EstimateIntelligentImportOutput => {
+  const workbook = XLSX.read(data, { type: 'array' });
+  const sheetName = workbook.SheetNames[0];
+  const worksheet = workbook.Sheets[sheetName];
+  const json: any[] = XLSX.utils.sheet_to_json(worksheet);
+
+  // Normalize keys to lowercase and map to our schema
+  return json.map(row => {
+    const normalizedRow: { [key: string]: any } = {};
+    for (const key in row) {
+      normalizedRow[key.toLowerCase()] = row[key];
+    }
+    
+    const quantity = parseFloat(normalizedRow['quantity']);
+    const unitPrice = parseFloat(normalizedRow['unitprice'] || normalizedRow['unit price']);
+
+    return {
+      lp: String(normalizedRow['lp'] || normalizedRow['no.'] || ''),
+      basis: String(normalizedRow['basis'] || ''),
+      description: String(normalizedRow['description'] || ''),
+      unit: String(normalizedRow['unit'] || ''),
+      quantity: isNaN(quantity) ? 0 : quantity,
+      unitPrice: isNaN(unitPrice) ? 0 : unitPrice,
+      value: (quantity && unitPrice) ? parseFloat((quantity * unitPrice).toFixed(2)) : parseFloat(normalizedRow['value'] || normalizedRow['total'] || 0),
+    };
+  });
+};
 
 export function ImportDialog({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -57,15 +96,22 @@ export function ImportDialog({ children }: { children: React.ReactNode }) {
     setIsLoading(true);
 
     try {
-      const file = values.file;
-      const arrayBuffer = await file.arrayBuffer();
-      const base64 = Buffer.from(arrayBuffer).toString('base64');
-      const dataUri = `data:${file.type};base64,${base64}`;
+      const file: File = values.file[0];
+      let lineItemsFromAi: EstimateIntelligentImportOutput = [];
 
-      const lineItemsFromAi: EstimateIntelligentImportOutput = await estimateIntelligentImport({
-        documentDataUri: dataUri,
-        documentContentType: file.type,
-      });
+      if (file.type.includes('spreadsheetml') || file.type.includes('ms-excel')) {
+        const arrayBuffer = await readFileAsArrayBuffer(file);
+        lineItemsFromAi = parseExcelData(arrayBuffer);
+      } else {
+        // Assume PDF or other text-based for AI processing
+        const arrayBuffer = await file.arrayBuffer();
+        const base64 = Buffer.from(arrayBuffer).toString('base64');
+        const dataUri = `data:${file.type};base64,${base64}`;
+        lineItemsFromAi = await estimateIntelligentImport({
+          documentDataUri: dataUri,
+          documentContentType: file.type,
+        });
+      }
 
       const totalValue = lineItemsFromAi.reduce((acc, item) => acc + (item.value || 0), 0);
 
@@ -83,21 +129,22 @@ export function ImportDialog({ children }: { children: React.ReactNode }) {
       
       await updateDoc(newEstimateRef, { id: newEstimateRef.id });
 
-      const batch = writeBatch(firestore);
-      const lineItemsCollection = collection(newEstimateRef, 'lineItems');
-      lineItemsFromAi.forEach((item, index) => {
-          const lineItemId = `${Date.now()}-${index}`;
-          const lineItemRef = doc(lineItemsCollection, lineItemId);
-          batch.set(lineItemRef, { 
-              ...item, 
-              id: lineItemId,
-              estimateId: newEstimateRef.id,
-              userId: user.uid,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-          });
-      });
-      await batch.commit();
+      if(lineItemsFromAi.length > 0) {
+        const batch = writeBatch(firestore);
+        const lineItemsCollection = collection(newEstimateRef, 'lineItems');
+        lineItemsFromAi.forEach((item) => {
+            const lineItemRef = doc(lineItemsCollection); // Auto-generate ID
+            batch.set(lineItemRef, { 
+                ...item, 
+                id: lineItemRef.id,
+                estimateId: newEstimateRef.id,
+                userId: user.uid,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+            });
+        });
+        await batch.commit();
+      }
 
       toast({
         title: 'Import Successful',
@@ -124,9 +171,9 @@ export function ImportDialog({ children }: { children: React.ReactNode }) {
       <DialogTrigger asChild>{children}</DialogTrigger>
       <DialogContent className="sm:max-w-[425px]">
         <DialogHeader>
-          <DialogTitle>Import Estimate from PDF</DialogTitle>
+          <DialogTitle>Import Estimate</DialogTitle>
           <DialogDescription>
-            Upload a PDF, Excel, or ATH file. Our AI will extract the line items for you.
+            Upload a PDF or Excel file. Our AI will extract the line items for you.
           </DialogDescription>
         </DialogHeader>
         <Form {...form}>
