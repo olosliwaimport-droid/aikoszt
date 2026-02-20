@@ -17,20 +17,23 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
 import { useToast } from '@/hooks/use-toast';
-import { createEstimateFromImport } from '@/lib/actions';
 import { Loader2, UploadCloud } from 'lucide-react';
-import { Estimate } from '@/lib/types';
+import { estimateIntelligentImport, EstimateIntelligentImportOutput } from '@/ai/flows/estimate-intelligent-import';
+import { useFirestore, useUser, addDocumentNonBlocking, updateDocumentNonBlocking } from '@/firebase';
+import { collection, serverTimestamp, writeBatch, doc } from 'firebase/firestore';
 
 const formSchema = z.object({
   estimateName: z.string().min(3, { message: 'Estimate name must be at least 3 characters.' }),
   file: z.any().refine((file) => file instanceof File, 'File is required.'),
 });
 
-export function ImportDialog({ children, onNewEstimate }: { children: React.ReactNode, onNewEstimate: (estimate: Estimate) => void }) {
+export function ImportDialog({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const router = useRouter();
   const { toast } = useToast();
+  const firestore = useFirestore();
+  const { user } = useUser();
 
   const form = useForm<z.infer<typeof formSchema>>({
     resolver: zodResolver(formSchema),
@@ -42,32 +45,74 @@ export function ImportDialog({ children, onNewEstimate }: { children: React.Reac
   const fileRef = form.register('file');
 
   async function onSubmit(values: z.infer<typeof formSchema>) {
-    setIsLoading(true);
+    if (!user) {
+      toast({
+        variant: 'destructive',
+        title: 'Authentication Error',
+        description: 'You must be logged in to create an estimate.',
+      });
+      return;
+    }
     
-    const formData = new FormData();
-    formData.append('file', values.file);
-    formData.append('estimateName', values.estimateName);
+    setIsLoading(true);
 
     try {
-      const result = await createEstimateFromImport(formData);
+      const file = values.file;
+      const arrayBuffer = await file.arrayBuffer();
+      const base64 = Buffer.from(arrayBuffer).toString('base64');
+      const dataUri = `data:${file.type};base64,${base64}`;
 
-      if (result.success && result.estimateId && result.estimate) {
-        toast({
-          title: 'Import Successful',
-          description: 'Your estimate has been processed and created.',
-        });
-        onNewEstimate(result.estimate as Estimate);
-        router.push(`/estimates/${result.estimateId}`);
-        setOpen(false);
-        form.reset();
-      } else {
-        throw new Error(result.error || 'An unknown error occurred');
-      }
+      const lineItemsFromAi: EstimateIntelligentImportOutput = await estimateIntelligentImport({
+        documentDataUri: dataUri,
+        documentContentType: file.type,
+      });
+
+      const totalValue = lineItemsFromAi.reduce((acc, item) => acc + (item.value || 0), 0);
+
+      const newEstimateData = {
+        name: values.estimateName,
+        status: 'Draft' as const,
+        totalValue,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+        userId: user.uid,
+      };
+
+      const estimatesCollection = collection(firestore, 'users', user.uid, 'estimates');
+      const newEstimateRef = await addDoc(estimatesCollection, newEstimateData);
+      
+      await updateDoc(newEstimateRef, { id: newEstimateRef.id });
+
+      const batch = writeBatch(firestore);
+      const lineItemsCollection = collection(newEstimateRef, 'lineItems');
+      lineItemsFromAi.forEach((item, index) => {
+          const lineItemId = `${Date.now()}-${index}`;
+          const lineItemRef = doc(lineItemsCollection, lineItemId);
+          batch.set(lineItemRef, { 
+              ...item, 
+              id: lineItemId,
+              estimateId: newEstimateRef.id,
+              userId: user.uid,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+          });
+      });
+      await batch.commit();
+
+      toast({
+        title: 'Import Successful',
+        description: 'Your estimate has been processed and created.',
+      });
+      
+      router.push(`/estimates/${newEstimateRef.id}`);
+      setOpen(false);
+      form.reset();
+
     } catch (error: any) {
       toast({
         variant: 'destructive',
         title: 'Import Failed',
-        description: error.message,
+        description: error.message || 'An unknown error occurred during import.',
       });
     } finally {
       setIsLoading(false);

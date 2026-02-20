@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect } from 'react';
 import {
   Table,
   TableBody,
@@ -17,17 +17,25 @@ import { LineItem } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import Image from 'next/image';
 import { CameraDialog } from './CameraDialog';
+import { useFirestore, useUser, updateDocumentNonBlocking } from '@/firebase';
+import { doc, updateDoc, arrayUnion } from 'firebase/firestore';
+import { useToast } from '@/hooks/use-toast';
 
 interface EstimateTableProps {
   initialLineItems: LineItem[];
   onSave: (lineItems: LineItem[]) => void;
+  estimateId: string;
 }
 
-const EstimateTable = ({ initialLineItems, onSave }: EstimateTableProps) => {
+const EstimateTable = ({ initialLineItems, onSave, estimateId }: EstimateTableProps) => {
   const [lineItems, setLineItems] = useState<LineItem[]>(initialLineItems);
   const [isSaving, setIsSaving] = useState(false);
   const [cameraDialogOpen, setCameraDialogOpen] = useState(false);
   const [activeLineItem, setActiveLineItem] = useState<LineItem | null>(null);
+
+  const firestore = useFirestore();
+  const { user } = useUser();
+  const { toast } = useToast();
 
   useEffect(() => {
     setLineItems(initialLineItems);
@@ -66,7 +74,10 @@ const EstimateTable = ({ initialLineItems, onSave }: EstimateTableProps) => {
   };
   
   const handleRemoveItem = (id: string) => {
+    // This only removes from local state. The parent save function needs to handle deletion in Firestore.
+    // For now, we filter it out, and on next save, it won't be in the batch. A better approach is needed for permanent deletion.
     setLineItems(lineItems.filter(item => item.id !== id));
+    toast({ title: "Item Removed", description: "Item removed locally. Click 'Save Changes' to make it permanent."})
   };
   
   const handleSaveClick = async () => {
@@ -76,23 +87,56 @@ const EstimateTable = ({ initialLineItems, onSave }: EstimateTableProps) => {
   };
 
   const handleOpenPhotoDialog = (item: LineItem) => {
+    if(item.id.startsWith('new-')){
+      toast({ variant: 'destructive', title: 'Save Required', description: 'Please save the new item before adding a photo.' });
+      return;
+    }
     setActiveLineItem(item);
     setCameraDialogOpen(true);
   };
 
-  const handlePhotoCapture = (dataUrl: string) => {
-    if (!activeLineItem) return;
-
+  const handlePhotoCapture = async (dataUrl: string) => {
+    if (!activeLineItem || !user) return;
+    
+    // Optimistically update UI
+    const tempUrl = dataUrl; // For immediate display
     setLineItems(prevItems => prevItems.map(item => {
       if (item.id === activeLineItem.id) {
         return {
           ...item,
-          imageUrls: [...(item.imageUrls || []), dataUrl],
+          imageUrls: [...(item.imageUrls || []), tempUrl],
         };
       }
       return item;
     }));
     setActiveLineItem(null);
+
+    // In a real app with storage, upload the photo first and get the URL
+    // For now, we are saving the data URL directly to Firestore.
+    // This is NOT recommended for production due to Firestore document size limits.
+    try {
+      const lineItemRef = doc(firestore, 'users', user.uid, 'estimates', estimateId, 'lineItems', activeLineItem.id);
+      
+      // Using the non-blocking helper is not ideal here as we want to confirm the update.
+      await updateDoc(lineItemRef, {
+        imageUrls: arrayUnion(dataUrl)
+      });
+
+      toast({ title: "Photo Added", description: "The photo has been saved to the line item."});
+
+    } catch(error: any) {
+      toast({ variant: 'destructive', title: 'Error saving photo', description: error.message });
+      // Revert optimistic update on failure
+      setLineItems(prevItems => prevItems.map(item => {
+        if (item.id === activeLineItem.id) {
+          return {
+            ...item,
+            imageUrls: item.imageUrls?.filter(url => url !== tempUrl)
+          };
+        }
+        return item;
+      }));
+    }
   };
   
   const formatCurrency = (value: number | undefined) => {

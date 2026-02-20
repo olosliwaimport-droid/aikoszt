@@ -6,7 +6,8 @@ import { useRouter } from 'next/navigation';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
-import { useAuth } from '@/hooks/use-auth';
+import { useAuth } from '@/firebase';
+import { createUserWithEmailAndPassword, signInWithRedirect, GoogleAuthProvider } from 'firebase/auth';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -29,9 +30,10 @@ const GoogleIcon = (props: React.SVGProps<SVGSVGElement>) => (
     </svg>
 );
 
+const GOOGLE_LOGIN_IN_PROGRESS = 'google-login-in-progress';
 
 export default function RegisterPage() {
-  const { signup, loginWithGoogle } = useAuth();
+  const auth = useAuth();
   const router = useRouter();
   const { toast } = useToast();
   const [isLoading, setIsLoading] = useState(false);
@@ -48,7 +50,7 @@ export default function RegisterPage() {
   async function onSubmit(values: z.infer<typeof formSchema>) {
     setIsLoading(true);
     try {
-      await signup(values.email, values.password);
+      await createUserWithEmailAndPassword(auth, values.email, values.password);
       toast({
         title: 'Account Created',
         description: "You've been successfully signed up. Redirecting to dashboard...",
@@ -67,7 +69,9 @@ export default function RegisterPage() {
 
   async function handleGoogleLogin() {
     setIsGoogleLoading(true);
-    await loginWithGoogle();
+    sessionStorage.setItem(GOOGLE_LOGIN_IN_PROGRESS, 'true');
+    const provider = new GoogleAuthProvider();
+    await signInWithRedirect(auth, provider);
   }
 
   return (

@@ -1,8 +1,9 @@
 import type { Metadata } from 'next';
 import './globals.css';
 import { Toaster } from '@/components/ui/toaster';
-import { AuthProvider } from '@/hooks/use-auth';
 import { cn } from '@/lib/utils';
+import { FirebaseClientProvider } from '@/firebase';
+import AuthGate from '@/components/layout/AuthGate';
 
 export const metadata: Metadata = {
   title: 'SmartEstimate',
@@ -25,10 +26,12 @@ export default function RootLayout({
         />
       </head>
       <body className={cn('font-body antialiased')}>
-        <AuthProvider>
-          {children}
+        <FirebaseClientProvider>
+          <AuthGate>
+            {children}
+          </AuthGate>
           <Toaster />
-        </AuthProvider>
+        </FirebaseClientProvider>
       </body>
     </html>
   );
