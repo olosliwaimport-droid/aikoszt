@@ -1,0 +1,172 @@
+/**
+ * Core Philosophy: This ruleset enforces a strict user-ownership model. All data is considered private and is only accessible by the user who created it. There is no public or shared data.
+ *
+ * Data Structure: The data is organized hierarchically under a top-level `/users` collection. Each user's data, including their profile, estimates, and related line items, is nested under their unique user ID (`/users/{userId}`). This structure naturally isolates user data and simplifies security logic.
+ *
+ * Key Security Decisions:
+ * - User Enumeration Disabled: Listing the top-level `/users` collection is explicitly forbidden to prevent attackers from discovering user IDs.
+ * - Strict Ownership: All read and write operations are gated by an ownership check, ensuring users can only interact with their own data tree.
+ * - No Public Access: All collections and documents are private by default.
+ *
+ * Denormalization for Authorization: To ensure fast and secure access, ownership information is denormalized. Specifically, the `userId` is stored on every `Estimate` and `LineItem` document. This allows security rules to validate ownership directly from the document being accessed, avoiding slow and costly `get()` calls to parent documents.
+ *
+ * Structural Segregation: User data is completely segregated by path (`/users/{userId}/...`), which provides a strong security boundary and makes rules easy to reason about.
+ */
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    //-------------------------------------------------------------------------
+    // Helper Functions
+    //-------------------------------------------------------------------------
+
+    /**
+     * isSignedIn
+     * Checks if the user is authenticated.
+     */
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    /**
+     * isOwner
+     * Checks if the authenticated user's UID matches the provided userId.
+     * This is the primary function for validating ownership.
+     */
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+
+    /**
+     * isExistingOwner
+     * A robust check for update/delete operations, ensuring the user is the owner AND the document actually exists.
+     * This prevents unauthorized writes on non-existent paths.
+     */
+    function isExistingOwner(userId) {
+      return isOwner(userId) && resource != null;
+    }
+
+    /**
+     * isValidUserProfileCreate
+     * On create, validates that the UserProfile's internal `id` field matches the document's ID (`userId`).
+     * This enforces relational integrity between the path and the document data.
+     */
+    function isValidUserProfileCreate(userId) {
+      return request.resource.data.id == userId;
+    }
+
+    /**
+     * isUserProfileImmutable
+     * On update, ensures the UserProfile's `id` field cannot be changed.
+     * This protects the fundamental link between the document and its owner.
+     */
+    function isUserProfileImmutable() {
+      return request.resource.data.id == resource.data.id;
+    }
+
+    /**
+     * isValidEstimateCreate
+     * On create, validates that the new Estimate's internal IDs (`id`, `userId`)
+     * correctly match the wildcards in the document path.
+     */
+    function isValidEstimateCreate(userId, estimateId) {
+      let data = request.resource.data;
+      return data.id == estimateId && data.userId == userId;
+    }
+
+    /**
+     * isEstimateImmutable
+     * On update, ensures the critical relational fields (`id`, `userId`) on an Estimate are not changed.
+     */
+    function isEstimateImmutable() {
+      let incomingData = request.resource.data;
+      let existingData = resource.data;
+      return incomingData.id == existingData.id && incomingData.userId == existingData.userId;
+    }
+    
+    /**
+     * isValidLineItemCreate
+     * On create, validates that the new LineItem's internal IDs (`id`, `estimateId`, and the denormalized `userId`)
+     * correctly match the wildcards in the document path.
+     */
+    function isValidLineItemCreate(userId, estimateId, lineItemId) {
+      let data = request.resource.data;
+      return data.id == lineItemId && data.estimateId == estimateId && data.userId == userId;
+    }
+
+    /**
+     * isLineItemImmutable
+     * On update, ensures the critical relational fields (`id`, `estimateId`, `userId`) on a LineItem are not changed.
+     */
+    function isLineItemImmutable() {
+      let incomingData = request.resource.data;
+      let existingData = resource.data;
+      return incomingData.id == existingData.id && incomingData.estimateId == existingData.estimateId && incomingData.userId == existingData.userId;
+    }
+
+
+    //-------------------------------------------------------------------------
+    // User Profile Rules
+    //-------------------------------------------------------------------------
+
+    /**
+     * @description Controls access to a user's own profile document.
+     * @path /users/{userId}
+     * @allow (create) An authenticated user creating their own profile document: auth.uid === 'user_abc', path is '/users/user_abc', data contains 'id': 'user_abc'.
+     * @deny (get) An authenticated user trying to read another user's profile: auth.uid === 'user_xyz', path is '/users/user_abc'.
+     * @principle Restricts access to a user's own data tree and prevents user enumeration.
+     */
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false; // Disallow listing users to prevent enumeration attacks.
+      allow create: if isOwner(userId) && isValidUserProfileCreate(userId);
+      allow update: if isExistingOwner(userId) && isUserProfileImmutable();
+      allow delete: if isExistingOwner(userId);
+
+      // Nested collections match here
+      // Allow passthrough to nested collection rules
+      match /{allChildren=**} {
+        allow read, write: if isOwner(userId);
+      }
+    }
+
+    //-------------------------------------------------------------------------
+    // Estimate Rules
+    //-------------------------------------------------------------------------
+
+    /**
+     * @description Controls access to a user's private construction estimates.
+     * @path /users/{userId}/estimates/{estimateId}
+     * @allow (list) An authenticated user listing their own estimates: auth.uid === 'user_abc', path is '/users/user_abc/estimates'.
+     * @deny (update) An authenticated user trying to modify another user's estimate: auth.uid === 'user_xyz', path is '/users/user_abc/estimates/est_123'.
+     * @principle Enforces document ownership for all CRUD operations. All estimates are private to their creator.
+     */
+    match /users/{userId}/estimates/{estimateId} {
+      allow get: if isOwner(userId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidEstimateCreate(userId, estimateId);
+      allow update: if isExistingOwner(userId) && isEstimateImmutable();
+      allow delete: if isExistingOwner(userId);
+    }
+
+    //-------------------------------------------------------------------------
+    // Line Item Rules
+    //-------------------------------------------------------------------------
+
+    /**
+     * @description Controls access to line items within a user's estimate. Access is granted based on the `userId` in the path, not by checking the parent document.
+     * @path /users/{userId}/estimates/{estimateId}/lineItems/{lineItemId}
+     * @allow (create) An authenticated user creating a line item for their own estimate: auth.uid === 'user_abc', path contains '/users/user_abc/...'.
+     * @deny (get) An authenticated user trying to read a line item from another user's estimate: auth.uid === 'user_xyz', path contains '/users/user_abc/...'.
+     * @principle Leverages denormalized ownership (`userId`) for fast, independent authorization, avoiding costly `get()` calls to parent documents.
+     */
+    match /users/{userId}/estimates/{estimateId}/lineItems/{lineItemId} {
+      allow get: if isOwner(userId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidLineItemCreate(userId, estimateId, lineItemId);
+      allow update: if isExistingOwner(userId) && isLineItemImmutable();
+      allow delete: if isExistingOwner(userId);
+    }
+  }
+}

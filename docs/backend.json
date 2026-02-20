@@ -1,0 +1,239 @@
+{
+  "entities": {
+    "UserProfile": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "UserProfile",
+      "type": "object",
+      "description": "Stores additional profile information for a user, complementing external authentication systems like Firebase Auth.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the UserProfile entity. This is typically the same ID provided by the external authentication system (e.g., Firebase User ID)."
+        },
+        "email": {
+          "type": "string",
+          "description": "The user's email address, primarily for display and communication purposes.",
+          "format": "email"
+        },
+        "companyName": {
+          "type": "string",
+          "description": "The name of the user's company, used for branding in reports."
+        },
+        "companyLogoUrl": {
+          "type": "string",
+          "description": "URL to the company logo image, stored in an external storage service (e.g., Firebase Storage). Used for branding in reports.",
+          "format": "uri"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Timestamp when the user profile was created.",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Timestamp when the user profile was last updated.",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "email",
+        "companyName",
+        "createdAt"
+      ]
+    },
+    "Estimate": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "Estimate",
+      "type": "object",
+      "description": "Represents a single construction estimate, containing an overview and summary details.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the Estimate entity."
+        },
+        "userId": {
+          "type": "string",
+          "description": "Reference to the UserProfile who owns this estimate. (Relationship: UserProfile 1:N Estimate)"
+        },
+        "name": {
+          "type": "string",
+          "description": "A user-defined name or title for the estimate."
+        },
+        "description": {
+          "type": "string",
+          "description": "An optional detailed description for the estimate."
+        },
+        "status": {
+          "type": "string",
+          "description": "The current status of the estimate (e.g., 'Draft', 'Pending Review', 'Approved', 'Archived')."
+        },
+        "totalValue": {
+          "type": "number",
+          "description": "The calculated total monetary value of all line items within this estimate."
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Timestamp when the estimate was created.",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Timestamp when the estimate was last updated.",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "name",
+        "status",
+        "totalValue",
+        "createdAt"
+      ]
+    },
+    "LineItem": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "LineItem",
+      "type": "object",
+      "description": "Represents an individual item or task within a construction estimate, including details, quantity, and cost.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the LineItem entity."
+        },
+        "estimateId": {
+          "type": "string",
+          "description": "Reference to the Estimate this line item belongs to. (Relationship: Estimate 1:N LineItem)"
+        },
+        "lp": {
+          "type": "string",
+          "description": "Line Position or number, often extracted from imported files."
+        },
+        "basis": {
+          "type": "string",
+          "description": "The basis or category of the line item, often extracted from imported files."
+        },
+        "description": {
+          "type": "string",
+          "description": "A detailed description of the item or task."
+        },
+        "unit": {
+          "type": "string",
+          "description": "The unit of measure for the item (e.g., 'm2', 'ea', 'hr')."
+        },
+        "quantity": {
+          "type": "number",
+          "description": "The quantity of the item."
+        },
+        "unitPrice": {
+          "type": "number",
+          "description": "The price per unit of the item."
+        },
+        "value": {
+          "type": "number",
+          "description": "The total value for this line item (Quantity * Unit Price)."
+        },
+        "imageUrls": {
+          "type": "array",
+          "description": "An array of URLs to images attached to this line item, stored in an external storage service (e.g., Firebase Storage).",
+          "items": {
+            "type": "string"
+          }
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Timestamp when the line item was created.",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Timestamp when the line item was last updated.",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "estimateId",
+        "lp",
+        "description",
+        "unit",
+        "quantity",
+        "unitPrice",
+        "value",
+        "createdAt"
+      ]
+    }
+  },
+  "auth": {
+    "providers": [
+      "password",
+      "anonymous"
+    ]
+  },
+  "firestore": {
+    "structure": [
+      {
+        "path": "/users/{userId}/profile",
+        "definition": {
+          "entityName": "UserProfile",
+          "schema": {
+            "$ref": "#/backend/entities/UserProfile"
+          },
+          "description": "Stores additional profile information for a specific user. This document is directly owned by the user identified by `userId` in the path. The document's 'id' field MUST match the 'userId' path parameter.",
+          "params": [
+            {
+              "name": "userId",
+              "description": "The unique identifier of the user, matching `request.auth.uid`."
+            }
+          ]
+        }
+      },
+      {
+        "path": "/users/{userId}/estimates/{estimateId}",
+        "definition": {
+          "entityName": "Estimate",
+          "schema": {
+            "$ref": "#/backend/entities/Estimate"
+          },
+          "description": "Represents a single construction estimate owned by a specific user. The document's 'userId' field MUST match the 'userId' path parameter. The 'id' field MUST match the 'estimateId' path parameter.",
+          "params": [
+            {
+              "name": "userId",
+              "description": "The unique identifier of the user who owns this estimate, matching `request.auth.uid`."
+            },
+            {
+              "name": "estimateId",
+              "description": "The unique identifier for this specific estimate."
+            }
+          ]
+        }
+      },
+      {
+        "path": "/users/{userId}/estimates/{estimateId}/lineItems/{lineItemId}",
+        "definition": {
+          "entityName": "LineItem",
+          "schema": {
+            "$ref": "#/backend/entities/LineItem"
+          },
+          "description": "Represents an individual line item belonging to a specific estimate. To achieve authorization independence and simplify security rules, this document MUST include a denormalized 'userId' field which matches the 'userId' path parameter and the owner of the parent estimate. The 'estimateId' field MUST match the 'estimateId' path parameter. The 'id' field MUST match the 'lineItemId' path parameter.",
+          "params": [
+            {
+              "name": "userId",
+              "description": "The unique identifier of the user who owns the parent estimate, matching `request.auth.uid`."
+            },
+            {
+              "name": "estimateId",
+              "description": "The unique identifier of the parent estimate."
+            },
+            {
+              "name": "lineItemId",
+              "description": "The unique identifier for this specific line item."
+            }
+          ]
+        }
+      }
+    ],
+    "reasoning": "The recommended Firestore structure is designed to strictly adhere to the core principles of Authorization Independence, Structural Segregation, and Access Modeling, ensuring a secure, scalable, and debuggable system for SmartEstimate. All user-specific data is encapsulated within a `/users/{userId}` path, simplifying ownership and access control.\n\n**Authorization Independence (CRITICAL):**\n1.  **UserProfile & Estimate:** For entities like `UserProfile` and `Estimate`, their paths already embed the `userId` (`/users/{userId}/profile` and `/users/{userId}/estimates/{estimateId}`). This inherently links ownership to the document's location, allowing security rules to directly check `request.auth.uid == userId` without needing any `get()` operations on other documents. The `userId` field in the `Estimate` document will match the `userId` in the path, reinforcing this.\n2.  **LineItem:** For `LineItem` documents, which are nested under `Estimate` (`/users/{userId}/estimates/{estimateId}/lineItems/{lineItemId}`), authorization independence is achieved by denormalizing the `userId` from its parent `Estimate` directly into each `LineItem` document. This means every `LineItem` document will contain a `userId` field. Security rules can then directly verify `request.auth.uid == resource.data.userId` when accessing a `LineItem`, completely eliminating the need for a `get()` call to the parent `Estimate` document to determine ownership. This is crucial for atomic operations and robust rule evaluation.\n\n**Querying for Authorization and QAPs (Rules are not Filters):**\n1.  **User Profile:** Access to `/users/{userId}/profile` is a direct `get` operation. For the owner, `read` access is granted if `request.auth.uid == userId`.\n2.  **Estimate Dashboard:** The `Estimate Dashboard` feature requires listing all estimates for the authenticated user. This is directly supported by querying the `/users/{request.auth.uid}/estimates` collection. Since the `userId` is part of the path, security rules can ensure that `list` operations are only permitted if `request.auth.uid == userId`, making `list` operations inherently secure and performant without requiring client-side filtering or complex rule logic.\n3.  **Dynamic Estimate Editor (Line Items):** Similarly, when a user accesses a specific estimate to edit line items, they will query the subcollection `/users/{request.auth.uid}/estimates/{estimateId}/lineItems`. Because the `userId` is denormalized into each `LineItem` document (and also present in the path), `list` operations on this subcollection will be secure. The rules `allow list: if request.auth.uid == userId;` will ensure users only retrieve line items belonging to their estimates, without relying on filters that might expose unauthorized data.\n\n**Structural Segregation & Access Modeling:**\n*   All data belonging to a user (profile, estimates, line items) is strictly segregated under their unique user ID in the path (`/users/{userId}/...`). This clearly defines private, user-owned data and ensures a homogeneous security posture for all documents within these user-specific branches.\n*   The use of hierarchical paths (`/users/{userId}/estimates/{estimateId}/lineItems/{lineItemId}`) for user-owned and nested data is a consistent and secure access modeling pattern, simplifying the understanding and implementation of security rules. Global roles, if needed, would reside in separate top-level collections (e.g., `/roles_admin/{uid}`) to maintain the DBAC principle.\n\nThis design prioritizes explicit authorization contexts, minimizes rule complexity, and supports efficient, secure queries for all core application features."
+  }
+}
