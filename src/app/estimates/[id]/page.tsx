@@ -3,11 +3,11 @@
 import { useMemo } from 'react';
 import { notFound } from 'next/navigation';
 import { useDoc, useCollection, useUser, useFirestore, useMemoFirebase } from '@/firebase';
-import { doc, collection, updateDoc, writeBatch, serverTimestamp } from 'firebase/firestore';
+import { doc, collection, updateDoc, writeBatch, serverTimestamp, deleteDoc } from 'firebase/firestore';
 import AppLayout from '@/components/layout/AppLayout';
 import EstimateTable from '@/components/estimate/EstimateTable';
 import Toolbar from '@/components/estimate/Toolbar';
-import { Estimate, LineItem } from '@/lib/types';
+import { Estimate, LineItem, UserProfile } from '@/lib/types';
 import { useToast } from '@/hooks/use-toast';
 import { Skeleton } from '@/components/ui/skeleton';
 
@@ -26,38 +26,51 @@ export default function EstimateEditorPage({ params }: { params: { id: string } 
     return collection(estimateRef, 'lineItems');
   }, [estimateRef]);
 
+  const profileRef = useMemoFirebase(() => {
+    if (!user) return null;
+    return doc(firestore, 'users', user.uid);
+  }, [user, firestore]);
+
   const { data: estimate, isLoading: isEstimateLoading } = useDoc<Estimate>(estimateRef);
   const { data: lineItems, isLoading: areLineItemsLoading } = useCollection<LineItem>(lineItemsQuery);
+  const { data: userProfile, isLoading: isProfileLoading } = useDoc<UserProfile>(profileRef);
 
-  const handleSave = async (updatedLineItems: LineItem[]) => {
-    if (!estimate || !user) return;
+  const handleSave = async (updatedLineItems: LineItem[], deletedLineItemIds: Set<string>) => {
+    if (!estimate || !user || !lineItems) return;
 
     const newTotalValue = updatedLineItems.reduce((acc, item) => acc + (item.value || 0), 0);
     
     try {
-      // Use a batch to update estimate and line items atomically
       const batch = writeBatch(firestore);
 
-      // 1. Update the main estimate document
       const estRef = doc(firestore, 'users', user.uid, 'estimates', estimate.id);
       batch.update(estRef, { 
         totalValue: newTotalValue,
         updatedAt: serverTimestamp()
       });
 
-      // 2. Update/Create line items
       updatedLineItems.forEach(item => {
-        const itemRef = doc(lineItemsQuery, item.id);
+        // For new items, `item.id` will be something like `new-TIMESTAMP`
+        const itemRef = item.id.startsWith('new-')
+          ? doc(lineItemsQuery) // Create a new doc with a generated ID
+          : doc(lineItemsQuery, item.id);
+        
         batch.set(itemRef, { 
           ...item,
+          id: itemRef.id, // Ensure the ID in the doc matches the ref ID
           userId: user.uid,
           estimateId: estimate.id,
           updatedAt: serverTimestamp(),
+          createdAt: item.createdAt || serverTimestamp(),
         }, { merge: true });
       });
 
-      // TODO: Handle deleted items. Need to compare initial and updated arrays.
-      // For now, we only handle add/update.
+      deletedLineItemIds.forEach(id => {
+        if (!id.startsWith('new-')) { // Don't try to delete items that were never saved
+          const itemRef = doc(lineItemsQuery, id);
+          batch.delete(itemRef);
+        }
+      });
 
       await batch.commit();
 
@@ -68,7 +81,7 @@ export default function EstimateEditorPage({ params }: { params: { id: string } 
     }
   };
   
-  const isLoading = isEstimateLoading || areLineItemsLoading;
+  const isLoading = (isEstimateLoading || areLineItemsLoading || isProfileLoading) && (!estimate || !lineItems || !userProfile);
 
   if (isLoading) {
     return (
@@ -88,7 +101,7 @@ export default function EstimateEditorPage({ params }: { params: { id: string } 
   return (
     <AppLayout title={estimate.name}>
       <div className="flex flex-col h-full space-y-4">
-        <Toolbar estimate={estimate} />
+        <Toolbar estimate={estimate} lineItems={lineItems || []} userProfile={userProfile} />
         <div className="flex-1 rounded-lg border bg-card text-card-foreground shadow-sm overflow-hidden">
           <EstimateTable initialLineItems={lineItems || []} onSave={handleSave} estimateId={estimate.id}/>
         </div>

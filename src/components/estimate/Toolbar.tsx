@@ -1,10 +1,22 @@
 'use client';
-import { Estimate } from '@/lib/types';
+import { useState } from 'react';
+import { Estimate, LineItem, UserProfile } from '@/lib/types';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { FileDown, Share2 } from 'lucide-react';
+import { FileDown, Share2, Loader2 } from 'lucide-react';
+import { generateEstimatePDF } from '@/lib/pdfGenerator';
+import { useToast } from '@/hooks/use-toast';
 
-const Toolbar = ({ estimate }: { estimate: Estimate }) => {
+interface ToolbarProps {
+  estimate: Estimate;
+  lineItems: LineItem[];
+  userProfile: UserProfile | null;
+}
+
+const Toolbar = ({ estimate, lineItems, userProfile }: ToolbarProps) => {
+  const [isExporting, setIsExporting] = useState(false);
+  const { toast } = useToast();
+
   const getStatusVariant = (status: Estimate['status']) => {
     switch (status) {
       case 'Approved':
@@ -16,6 +28,22 @@ const Toolbar = ({ estimate }: { estimate: Estimate }) => {
         return 'outline';
     }
   };
+
+  const handleExport = async () => {
+    setIsExporting(true);
+    try {
+      await generateEstimatePDF(estimate, lineItems, userProfile);
+    } catch (error: any) {
+      toast({
+        variant: 'destructive',
+        title: 'PDF Export Failed',
+        description: error.message || 'An unknown error occurred while generating the PDF.',
+      });
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
   return (
     <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div className="flex items-center gap-4">
@@ -34,7 +62,14 @@ const Toolbar = ({ estimate }: { estimate: Estimate }) => {
         </div>
         <div className="flex items-center gap-2">
             <Button variant="outline"><Share2 className="mr-2 h-4 w-4"/> Share</Button>
-            <Button><FileDown className="mr-2 h-4 w-4" /> Export PDF</Button>
+            <Button onClick={handleExport} disabled={isExporting}>
+              {isExporting ? (
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              ) : (
+                <FileDown className="mr-2 h-4 w-4" />
+              )}
+              Export PDF
+            </Button>
         </div>
     </div>
   );

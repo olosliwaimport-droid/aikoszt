@@ -13,7 +13,7 @@ const EstimateList = ({ estimates }: { estimates: Estimate[] }) => {
       <div className="flex flex-col items-center justify-center h-full rounded-lg border-2 border-dashed border-muted-foreground/30 bg-muted/20">
         <FileText className="h-16 w-16 text-muted-foreground/50 mb-4" />
         <h3 className="text-xl font-semibold text-muted-foreground">No Estimates Yet</h3>
-        <p className="text-muted-foreground/80">Use "Intelligent Import" to get started.</p>
+        <p className="text-muted-foreground/80">Use the "Import" button to get started.</p>
       </div>
     );
   }
@@ -43,7 +43,7 @@ const EstimateList = ({ estimates }: { estimates: Estimate[] }) => {
               {new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(estimate.totalValue)}
             </div>
             <p className="text-xs text-muted-foreground">
-              Created on {format(new Date(estimate.createdAt), 'MMM d, yyyy')}
+              {estimate.createdAt ? `Created on ${format(estimate.createdAt.toDate(), 'MMM d, yyyy')}` : ''}
             </p>
           </CardContent>
           <CardFooter className="flex justify-between">

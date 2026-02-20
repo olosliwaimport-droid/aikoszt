@@ -17,23 +17,26 @@ import { LineItem } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import Image from 'next/image';
 import { CameraDialog } from './CameraDialog';
-import { useFirestore, useUser, updateDocumentNonBlocking } from '@/firebase';
+import { useFirestore, useUser, useStorage } from '@/firebase';
 import { doc, updateDoc, arrayUnion } from 'firebase/firestore';
+import { ref, uploadString, getDownloadURL } from 'firebase/storage';
 import { useToast } from '@/hooks/use-toast';
 
 interface EstimateTableProps {
   initialLineItems: LineItem[];
-  onSave: (lineItems: LineItem[]) => void;
+  onSave: (lineItems: LineItem[], deletedLineItemIds: Set<string>) => void;
   estimateId: string;
 }
 
 const EstimateTable = ({ initialLineItems, onSave, estimateId }: EstimateTableProps) => {
   const [lineItems, setLineItems] = useState<LineItem[]>(initialLineItems);
+  const [deletedLineItemIds, setDeletedLineItemIds] = useState<Set<string>>(new Set());
   const [isSaving, setIsSaving] = useState(false);
   const [cameraDialogOpen, setCameraDialogOpen] = useState(false);
   const [activeLineItem, setActiveLineItem] = useState<LineItem | null>(null);
 
   const firestore = useFirestore();
+  const storage = useStorage();
   const { user } = useUser();
   const { toast } = useToast();
 
@@ -41,14 +44,14 @@ const EstimateTable = ({ initialLineItems, onSave, estimateId }: EstimateTablePr
     setLineItems(initialLineItems);
   }, [initialLineItems]);
 
-  const handleInputChange = (id: string, field: keyof LineItem, value: string | number) => {
+  const handleInputChange = (id: string, field: keyof Omit<LineItem, 'id' | 'imageUrls' | 'estimateId' | 'userId'>, value: string | number) => {
     setLineItems((prevItems) =>
       prevItems.map((item) => {
         if (item.id === id) {
           const updatedItem = { ...item, [field]: value };
-          if ((field === 'quantity' || field === 'unitPrice') && typeof value === 'number') {
-            const quantity = field === 'quantity' ? value : (updatedItem.quantity || 0);
-            const unitPrice = field === 'unitPrice' ? value : (updatedItem.unitPrice || 0);
+          if ((field === 'quantity' || field === 'unitPrice')) {
+            const quantity = field === 'quantity' ? Number(value) : (updatedItem.quantity || 0);
+            const unitPrice = field === 'unitPrice' ? Number(value) : (updatedItem.unitPrice || 0);
             updatedItem.value = parseFloat((quantity * unitPrice).toFixed(2));
           }
           return updatedItem;
@@ -59,8 +62,11 @@ const EstimateTable = ({ initialLineItems, onSave, estimateId }: EstimateTablePr
   };
 
   const handleAddNewItem = () => {
+    if (!user) return;
     const newItem: LineItem = {
       id: `new-${Date.now()}`,
+      estimateId: estimateId,
+      userId: user.uid,
       lp: `${lineItems.length + 1}`,
       description: '',
       quantity: 0,
@@ -74,15 +80,14 @@ const EstimateTable = ({ initialLineItems, onSave, estimateId }: EstimateTablePr
   };
   
   const handleRemoveItem = (id: string) => {
-    // This only removes from local state. The parent save function needs to handle deletion in Firestore.
-    // For now, we filter it out, and on next save, it won't be in the batch. A better approach is needed for permanent deletion.
     setLineItems(lineItems.filter(item => item.id !== id));
-    toast({ title: "Item Removed", description: "Item removed locally. Click 'Save Changes' to make it permanent."})
+    setDeletedLineItemIds(prev => new Set(prev).add(id));
   };
   
   const handleSaveClick = async () => {
     setIsSaving(true);
-    await onSave(lineItems);
+    await onSave(lineItems, deletedLineItemIds);
+    setDeletedLineItemIds(new Set());
     setIsSaving(false);
   };
 
@@ -98,29 +103,44 @@ const EstimateTable = ({ initialLineItems, onSave, estimateId }: EstimateTablePr
   const handlePhotoCapture = async (dataUrl: string) => {
     if (!activeLineItem || !user) return;
     
+    const currentItem = activeLineItem;
+    setActiveLineItem(null);
+
     // Optimistically update UI
-    const tempUrl = dataUrl; // For immediate display
     setLineItems(prevItems => prevItems.map(item => {
-      if (item.id === activeLineItem.id) {
+      if (item.id === currentItem.id) {
         return {
           ...item,
-          imageUrls: [...(item.imageUrls || []), tempUrl],
+          imageUrls: [...(item.imageUrls || []), dataUrl], // Show captured image immediately
         };
       }
       return item;
     }));
-    setActiveLineItem(null);
 
-    // In a real app with storage, upload the photo first and get the URL
-    // For now, we are saving the data URL directly to Firestore.
-    // This is NOT recommended for production due to Firestore document size limits.
     try {
-      const lineItemRef = doc(firestore, 'users', user.uid, 'estimates', estimateId, 'lineItems', activeLineItem.id);
+      const photoId = `photo-${Date.now()}.jpg`;
+      const storageRef = ref(storage, `users/${user.uid}/estimates/${estimateId}/${currentItem.id}/${photoId}`);
       
-      // Using the non-blocking helper is not ideal here as we want to confirm the update.
+      // Upload the data URL string
+      const snapshot = await uploadString(storageRef, dataUrl, 'data_url');
+      const downloadURL = await getDownloadURL(snapshot.ref);
+
+      // Update the Firestore document with the actual storage URL
+      const lineItemRef = doc(firestore, 'users', user.uid, 'estimates', estimateId, 'lineItems', currentItem.id);
       await updateDoc(lineItemRef, {
-        imageUrls: arrayUnion(dataUrl)
+        imageUrls: arrayUnion(downloadURL)
       });
+      
+      // Replace the optimistic dataUrl with the real downloadURL in local state
+      setLineItems(prevItems => prevItems.map(item => {
+        if (item.id === currentItem.id) {
+          return {
+            ...item,
+            imageUrls: item.imageUrls?.map(url => url === dataUrl ? downloadURL : url)
+          };
+        }
+        return item;
+      }));
 
       toast({ title: "Photo Added", description: "The photo has been saved to the line item."});
 
@@ -128,11 +148,8 @@ const EstimateTable = ({ initialLineItems, onSave, estimateId }: EstimateTablePr
       toast({ variant: 'destructive', title: 'Error saving photo', description: error.message });
       // Revert optimistic update on failure
       setLineItems(prevItems => prevItems.map(item => {
-        if (item.id === activeLineItem.id) {
-          return {
-            ...item,
-            imageUrls: item.imageUrls?.filter(url => url !== tempUrl)
-          };
+        if (item.id === currentItem.id) {
+          return { ...item, imageUrls: item.imageUrls?.filter(url => url !== dataUrl) };
         }
         return item;
       }));
